@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Quality Prediction</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>Air Guardian</h1>
+            <div class="subtitle">Advanced AI-Powered Air Quality Prediction System</div>
+        </header>
+
+        <div class="main-content">
+            <!-- Input Section -->
+            <div class="card">
+                <h2>Input Parameters</h2>
+
+                <!-- Unified Location Input -->
+                <div class="input-group" style="margin-bottom: 1.5rem;">
+                    <label for="location-input">Location (Auto-Detected or Search)</label>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <input type="text" id="location-input" placeholder="Detecting your location..." style="flex: 1;"
+                            autocomplete="off">
+                        <button type="button" id="btn-detect" class="btn-secondary" title="Use Live Location"
+                            style="width: 3rem; display: flex; align-items: center; justify-content: center; padding: 0;">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor"
+                                viewBox="0 0 16 16">
+                                <path
+                                    d="M8 16s6-5.686 6-10A6 6 0 0 0 2 6c0 4.314 6 10 6 10zm0-7a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" />
+                            </svg>
+                        </button>
+                        <button type="button" id="btn-search" class="btn-secondary" title="Search City"
+                            style="width: 3rem; display: flex; align-items: center; justify-content: center; padding: 0;">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor"
+                                viewBox="0 0 16 16">
+                                <path
+                                    d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" />
+                            </svg>
+                        </button>
+                    </div>
+                    <div id="location-status"
+                        style="font-size: 0.85rem; margin-top: 0.3rem; color: #94a3b8; min-height: 1.2em;"></div>
+                </div>
+
+                <form id="prediction-form">
+                    <div class="form-grid">
+                        <div class="input-group">
+                            <label for="pm25">PM2.5 (µg/m³)</label>
+                            <input type="number" step="0.1" id="pm25" name="PM2.5" placeholder="--" required>
+                        </div>
+                        <div class="input-group">
+                            <label for="pm10">PM10 (µg/m³)</label>
+                            <input type="number" step="0.1" id="pm10" name="PM10" placeholder="--" required>
+                        </div>
+                        <div class="input-group">
+                            <label for="co">CO (mg/m³)</label>
+                            <input type="number" step="0.01" id="co" name="CO" placeholder="--" required>
+                            <small id="co-raw" style="color: #64748b; font-size: 0.75rem; margin-top: 0.2rem;"></small>
+                        </div>
+                        <div class="input-group">
+                            <label for="no2">NO2 (ppb)</label>
+                            <input type="number" step="0.1" id="no2" name="NO2" placeholder="--" required>
+                        </div>
+                        <div class="input-group">
+                            <label for="so2">SO2 (ppb)</label>
+                            <input type="number" step="0.1" id="so2" name="SO2" placeholder="--" required>
+                        </div>
+                        <div class="input-group">
+                            <label for="o3">O3 (ppb)</label>
+                            <input type="number" step="0.1" id="o3" name="O3" placeholder="--" required>
+                        </div>
+                        <button type="submit" class="btn-predict">Predict AQI</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Result Section -->
+            <div class="card result-section" id="result-container" style="display:none;">
+                <div class="aqi-display" id="aqi-circle">
+                    <div class="aqi-value" id="aqi-value">--</div>
+                </div>
+                <div class="aqi-category" id="aqi-category">Waiting...</div>
+
+                <div class="chart-container">
+                    <canvas id="pollutantChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Placeholder while waiting -->
+            <div class="card result-section" id="placeholder-container">
+                <h3 style="color: #94a3b8;">Data loaded. Click Predict!</h3>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const form = document.getElementById('prediction-form');
+        const resultContainer = document.getElementById('result-container');
+        const placeholderContainer = document.getElementById('placeholder-container');
+        const aqiValueEl = document.getElementById('aqi-value');
+        const aqiCategoryEl = document.getElementById('aqi-category');
+        const aqiCircle = document.getElementById('aqi-circle');
+
+        const locationInput = document.getElementById('location-input');
+        const btnDetect = document.getElementById('btn-detect');
+        const btnSearch = document.getElementById('btn-search');
+        const statusEl = document.getElementById('location-status');
+
+        let chartInstance = null;
+
+        // --- Core Data Fetching Logic ---
+        async function fetchAirData(lat, lon, label) {
+            try {
+                statusEl.innerHTML = `<span style="color: #38bdf8;">Fetching atmospheric data...</span>`;
+
+                // 1. Fetch Air Quality
+                const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone&timezone=auto`;
+                const aqResponse = await fetch(aqUrl);
+                const aqData = await aqResponse.json();
+
+                // 3. Fill Form
+                document.getElementById('pm25').value = aqData.current.pm2_5;
+                document.getElementById('pm10').value = aqData.current.pm10;
+
+                // CO: Convert and show raw
+                const coVal = aqData.current.carbon_monoxide;
+                document.getElementById('co').value = (coVal / 1000).toFixed(2);
+                document.getElementById('co-raw').textContent = `(Raw: ${coVal} µg/m³) - Converted to mg/m³`;
+
+                document.getElementById('no2').value = (aqData.current.nitrogen_dioxide * 0.5319).toFixed(1);
+                document.getElementById('so2').value = (aqData.current.sulphur_dioxide * 0.3816).toFixed(1);
+                document.getElementById('o3').value = (aqData.current.ozone * 0.509).toFixed(1);
+
+
+                locationInput.value = label;
+                statusEl.innerHTML = `<span style="color: #4ade80;">✔ Data updated for: <b>${label}</b></span>`;
+
+            } catch (err) {
+                console.error(err);
+                statusEl.innerHTML = `<span style="color: #f87171;">✘ Error fetching data.</span>`;
+            }
+        }
+
+        // --- Action: Detect Live Location ---
+        function detectLocation() {
+            if (navigator.geolocation) {
+                statusEl.textContent = "Requesting real-time GPS location...";
+                locationInput.placeholder = "Detecting...";
+
+                const options = {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 0
+                };
+
+                navigator.geolocation.getCurrentPosition(async (position) => {
+                    const lat = position.coords.latitude;
+                    const lon = position.coords.longitude;
+                    const accuracy = position.coords.accuracy; // Meters
+
+                    // Check for Saved Location Preference if Accuracy is Low
+                    if (accuracy > 2000) {
+                        const savedProfile = localStorage.getItem('aqi_user_location');
+                        if (savedProfile) {
+                            const saved = JSON.parse(savedProfile);
+                            console.log("Low accuracy live data. Using saved preference:", saved.label);
+                            await fetchAirData(saved.lat, saved.lon, saved.label);
+
+                            // Visual Feedback
+                            statusEl.innerHTML = `<span style="color: #facc15;">⚠ Live signal weak. Used saved location: <b>${saved.label}</b></span>`;
+                            return; // Exit, do not show Madurai
+                        }
+                    }
+
+                    // Reverse Geocode
+                    let label = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+                    try {
+                        const geoRez = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`);
+                        const geoData = await geoRez.json();
+                        label = geoData.address.city || geoData.address.town || geoData.address.village || geoData.address.county || label;
+                    } catch (e) { }
+
+                    await fetchAirData(lat, lon, label);
+
+                    // IP Geolocation Warning  (If accuracy is low, e.g. > 2km)
+                    // IP Geolocation Warning  (If accuracy is low, e.g. > 2km)
+                    if (accuracy > 2000) {
+                        const warningMsg = document.createElement('div');
+                        warningMsg.className = 'status-msg'; // Ensure we can clear it later
+                        warningMsg.style.color = '#fb923c'; // Orange
+                        warningMsg.style.fontSize = '0.8rem';
+                        warningMsg.style.marginTop = '0.5rem';
+                        warningMsg.style.padding = '0.5rem';
+                        warningMsg.style.border = '1px dashed #fb923c';
+                        warningMsg.style.borderRadius = '8px';
+                        warningMsg.innerHTML = `
+                            <strong>⚠ Low Accuracy Detected (~${(accuracy / 1000).toFixed(1)}km error)</strong><br>
+                            Your device is providing an approximate ISP location (e.g., Madurai hub) instead of your physical location.<br><br>
+                            <strong>To get accurate GPS/Wi-Fi location:</strong><br>
+                            1. Open your <b>System Settings</b> (Windows/Mac).<br>
+                            2. Search for <b>"Location Privacy Settings"</b>.<br>
+                            3. Ensure <b>"Allow desktop apps to access your location"</b> is <b>ON</b>.<br>
+                            4. Then click <button onclick="detectLocation()" style="background:#fb923c; border:none; color:white; padding:2px 6px; border-radius:4px; cursor:pointer;">Retry</button> or type "Sivagangai" above.
+                         `;
+
+                        // Clear previous warnings
+                        const prev = statusEl.querySelectorAll('.status-msg');
+                        prev.forEach(p => p.remove());
+
+                        statusEl.appendChild(warningMsg);
+                    }
+
+                }, (error) => {
+                    let msg = "Location Access Denied";
+                    if (error.code === 2) msg = "GPS Unavailable";
+                    if (error.code === 3) msg = "Timeout";
+                    statusEl.innerHTML = `<span style="color: #f87171;">⚠ ${msg}. Please enter city manually.</span>`;
+                    locationInput.placeholder = "Enter city name";
+                }, options);
+            } else {
+                statusEl.textContent = "Geolocation not supported.";
+            }
+        }
+
+        // --- Action: Search City ---
+        async function searchCity() {
+            const city = locationInput.value.trim();
+            if (!city) return;
+
+            statusEl.textContent = "Searching coordinates...";
+            try {
+                const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`;
+                const res = await fetch(geoUrl);
+                const data = await res.json();
+
+                if (data.results && data.results.length > 0) {
+                    const place = data.results[0];
+                    const label = `${place.name}, ${place.admin1 || ''}`;
+
+                    // SAVE to LocalStorage for future auto-fix
+                    localStorage.setItem('aqi_user_location', JSON.stringify({
+                        lat: place.latitude,
+                        lon: place.longitude,
+                        label: label
+                    }));
+
+                    await fetchAirData(place.latitude, place.longitude, label);
+                } else {
+                    statusEl.innerHTML = `<span style="color: #f87171;">✘ City not found.</span>`;
+                }
+            } catch (e) {
+                statusEl.innerHTML = `<span style="color: #f87171;">✘ Search network error.</span>`;
+            }
+        }
+
+        // --- Event Listeners ---
+        btnDetect.addEventListener('click', detectLocation);
+        btnSearch.addEventListener('click', searchCity);
+        locationInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                searchCity();
+            }
+        });
+
+        // --- Auto-Run on Load ---
+        window.addEventListener('load', () => {
+            setTimeout(detectLocation, 500);
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const formData = new FormData(form);
+            const data = Object.fromEntries(formData.entries());
+
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    showResult(result);
+                } else {
+                    alert('Error: ' + result.error);
+                }
+            } catch (error) {
+                console.error(error);
+                alert('Failed to get prediction');
+            }
+        });
+
+        function showResult(data) {
+            placeholderContainer.style.display = 'none';
+            resultContainer.style.display = 'flex';
+
+            const aqi = Math.round(data.aqi);
+            const category = data.category;
+
+            // Updates
+            aqiValueEl.textContent = aqi;
+            aqiCategoryEl.textContent = category;
+
+            // Color logic
+            let color = '#38bdf8';
+            if (category === 'Good') color = '#4ade80';
+            else if (category === 'Moderate') color = '#facc15';
+            else if (category === 'Poor') color = '#fb923c';
+            else if (category === 'Very Poor') color = '#f87171';
+
+            aqiValueEl.style.color = color;
+            aqiCategoryEl.style.color = color;
+            aqiCategoryEl.style.borderColor = color;
+
+            // Update Circle Gradient
+            aqiCircle.style.background = `conic-gradient(from 180deg, ${color} 0%, ${color} ${(aqi / 500) * 100}%, transparent ${(aqi / 500) * 100}%)`;
+
+            // Chart
+            const ctx = document.getElementById('pollutantChart').getContext('2d');
+
+            // Destroy previous chart if exists
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['PM2.5', 'PM10', 'CO', 'NO2', 'SO2', 'O3'],
+                    datasets: [{
+                        label: 'Concentration',
+                        data: [
+                            data.inputs['PM2.5'],
+                            data.inputs['PM10'],
+                            data.inputs['CO'],
+                            data.inputs['NO2'],
+                            data.inputs['SO2'],
+                            data.inputs['O3']
+                        ],
+                        backgroundColor: [
+                            'rgba(255, 99, 132, 0.7)',
+                            'rgba(54, 162, 235, 0.7)',
+                            'rgba(255, 206, 86, 0.7)',
+                            'rgba(75, 192, 192, 0.7)',
+                            'rgba(153, 102, 255, 0.7)',
+                            'rgba(255, 159, 64, 0.7)'
+                        ],
+                        borderColor: 'rgba(255,255,255,0.2)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: 'rgba(255,255,255,0.1)' },
+                            ticks: { color: '#94a3b8' }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: '#94a3b8' }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+
+</html>
